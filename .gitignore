@@ -1,0 +1,22 @@
+# Build output. Builds run in ~/Downloads, never in this tree.
+.build/
+.swiftpm/
+dist/
+*.app/
+*.zip
+
+# Personal and local-only settings. Keep these out of git.
+local/
+*.local.*
+config.personal.*
+.env
+.env.*
+
+# macOS and editors
+.DS_Store
+xcuserdata/
+*.xcodeproj/
+
+# Cloud-sync artifacts
+.~lock*
+*.gdoc

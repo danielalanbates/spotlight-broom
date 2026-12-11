@@ -1,0 +1,42 @@
+# Detection rules
+
+Every rule is in `Sources/BroomCore/Monitor.swift`. Every threshold is a field of `BroomMonitor.Thresholds`. The defaults are below, with the reason for each.
+
+## Inputs
+
+1. **Process snapshot** (every 60 s): `ps -axww -o pid=,ppid=,uid=,etime=,time=,stat=,rss=,args=`, filtered to the Spotlight names. Names come from `SpotlightNames` in `ProcessParser.swift`.
+   - Daemons: `mds`, `mds_stores`, `corespotlightd`. Several `mds_stores` can be normal.
+   - Workers: `mdworker`, `mdworker_shared`, `mdbulkimport`, `mdflagwriter`. These should exit after their job.
+2. **Unified log** (every 5 min, last 5 min): `log show --last 5m` for processes `mds*`, `mdworker*`, `mdbulkimport`, `mdflagwriter`. A line counts as a failure when it contains "fail" or "error". Any `pid N` named in those lines is kept.
+
+Each process is tracked by `pid:name`. A track restarts if CPU time or elapsed time goes backwards, which means the PID was reused.
+
+## Rules
+
+| Kind | Severity | Condition | Default | Why |
+|---|---|---|---|---|
+| zombie | bad | state contains `Z` | immediate | The process is dead but not reaped. Only its parent can clear it, so the app reports it and does not kill it. |
+| stuck state | bad | state contains `U`, `D` or `T` on consecutive samples | 2 samples | Uninterruptible wait, or stopped. A single sample can be a brief I/O wait. |
+| runaway CPU | bad | instantaneous CPU ≥ 90% on consecutive samples | 3 samples | Instantaneous CPU is computed from the change in cumulative CPU time over the sample interval. ps's `%cpu` is a lifetime average, so it is not used. |
+| high memory | watch | RSS ≥ 2 GB | 2,097,152 KB | Early warning only. |
+| overdue | watch | worker elapsed ≥ 15 min and it is still making CPU progress | 15 min | Normal workers exit in seconds. A long import can legitimately take longer. |
+| stalled | bad | worker elapsed ≥ 15 min and no CPU progress for ≥ 30 s | 30 s | "Old and idle" is the signature of a stuck worker. The 30 s window comes from the priming pass at startup. |
+| failed but running | bad | worker PID named in a failure log line from the last 5 min, and still running | — | Connects the log to the process table, which is the literal "failed and kept running" case. |
+| log failures | bad | ≥ 100 failure lines in the last 5 min | 100 | A system-wide signal. This value is a guess, since the baseline varies. |
+| daemon missing | bad | a non-empty process list with no `mds` | — | `mds` should always be there. |
+
+## Priming
+
+The first verdict needs two samples about 31 s apart. The app does this at launch, and `--report` does it too. Without it, a stalled worker cannot be told apart from one that has just started.
+
+## Known false positives and gaps
+
+- A worker doing I/O with no CPU for 30 s and older than 15 min is called "stalled". For a huge import this could happen. The menu shows the detail so you can decide.
+- The log counter counts any line with "fail" or "error" from these processes. Some are harmless (for example, a client exiting).
+- The app cannot see processes that Spotlight starts under a name not in `SpotlightNames`. Add it there, and add a test.
+
+## Tuning
+
+1. Run the app for a day. Note every finding you judged wrong.
+2. Change the default in `Monitor.swift`, and add a test that captures the case.
+3. Run `scripts/build-app.sh --no-install`, then record the change in CHANGELOG.md.
