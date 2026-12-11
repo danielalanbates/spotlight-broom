@@ -14,6 +14,8 @@ public enum DiagnosisKind: String {
     case zombie = "zombie"
     case stuckState = "stuck state"
     case stalled = "stalled"
+    /// Old and idle for long enough to be dead weight. Auto-clean targets this kind only.
+    case abandoned = "abandoned"
     case runaway = "runaway CPU"
     case overdue = "overdue"
     case memoryHigh = "high memory"
@@ -38,6 +40,19 @@ public struct ScanSnapshot {
     public let diagnoses: [Diagnosis]
     public let logSummary: LogSummary?
     public let logDate: Date?
+
+    /// Auto-clean targets: abandoned workers owned by the current user. Never daemons, zombies or other users.
+    public func abandonedWorkers() -> [ProcessRecord] {
+        var seen = Set<Int32>()
+        var targets: [ProcessRecord] = []
+        for d in diagnoses where d.kind == .abandoned && d.uid == Cleanup.currentUID {
+            guard let pid = d.pid, SpotlightNames.isWorker(d.name), !seen.contains(pid),
+                  let record = records.first(where: { $0.pid == pid && $0.state.contains("Z") == false }) else { continue }
+            seen.insert(pid)
+            targets.append(record)
+        }
+        return targets
+    }
 }
 
 /// Turns successive `ps` snapshots into diagnoses. Not thread-safe: use one serial queue.
@@ -59,6 +74,10 @@ public final class BroomMonitor {
         public var memoryHighKB = 2 * 1024 * 1024
         /// Failure lines in the log window before the whole system is flagged.
         public var logFailureLines = 100
+        /// Auto-clean: a transient worker alive at least this long...
+        public var autoCleanAge: Double = 60 * 60
+        /// ...and with no CPU progress for at least this long is abandoned (dead weight).
+        public var autoCleanQuiet: Double = 10 * 60
         /// Log scan window in seconds.
         public var logWindow: Double = 5 * 60
 
@@ -171,7 +190,9 @@ public final class BroomMonitor {
         }
         if SpotlightNames.isWorker(r.name), r.elapsed >= thresholds.transientMaxAge {
             let quiet = date.timeIntervalSince(t.lastProgress)
-            if quiet >= thresholds.stallObservation {
+            if r.elapsed >= thresholds.autoCleanAge, quiet >= thresholds.autoCleanQuiet {
+                add(.abandoned, .bad, "Alive \(Fmt.age(r.elapsed)) with no CPU progress for \(Fmt.age(quiet)). Dead weight.")
+            } else if quiet >= thresholds.stallObservation {
                 add(.stalled, .bad, "Running \(Fmt.age(r.elapsed)) with no CPU progress for \(Fmt.age(quiet)). Workers normally exit in seconds.")
             } else {
                 add(.overdue, .watch, "Running \(Fmt.age(r.elapsed)). Workers normally exit in seconds.")

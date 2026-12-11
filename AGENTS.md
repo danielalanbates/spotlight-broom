@@ -6,7 +6,7 @@ Read this before changing anything. It is written for a future AI session, or fo
 
 A macOS menu bar app (Swift 5.10, SwiftPM, AppKit, no dependencies). It samples Spotlight processes with `ps` every 60 s, reads the unified log for Spotlight failures every 5 min, and applies rules to find processes that have failed but are still running. See README.md for the user view and docs/DETECTION.md for the rules.
 
-Version 0.1.0 is the first release. The tests pass and a live `--report` run was checked on the author's Mac on 2026-12-10. Menu bar rendering was checked in a screenshot. Cleanup and admin restart are only partly verified; see "Not verified".
+Version 0.2.0 adds auto-clean of abandoned workers, on by default, at the owner's explicit request on 2026-12-10. The owner said the app "should kill things that have been alive forever and are probably dead weight." Tests pass (18). A live `--report` run was checked on the author's Mac. The menu bar icon was NOT confirmed visible: the status item is hidden while a fullscreen app covers the menu bar. Cleanup and admin restart are only partly verified; see "Not verified".
 
 ## Where things live
 
@@ -28,7 +28,7 @@ The Downloads folder gets cleaned out occasionally. Never keep the only copy of 
 3. One instance only. Before launching the app, `pgrep -x SpotlightBroom`. Stop any extra copy. Do not leave two running.
 4. Old builds go to the archive folder. The build script does this on install. Keep exactly one installed copy.
 5. Do not auto-open the app in a loop, and do not add a LaunchAgent that starts it by default. "Launch at login" stays off unless the user turns it on.
-6. Cleanup stays user-initiated. Never add auto-kill. Never touch processes owned by other users, and never kill `mds`, `mds_stores` or `corespotlightd` from the normal cleanup path. The `BroomCore` code enforces this.
+6. Auto-kill is limited to ABANDONED workers: user-owned transient workers (`mdworker`, `mdworker_shared`, `mdbulkimport`, `mdflagwriter`) alive at least `autoCleanAge` (1 h) with no CPU progress for at least `autoCleanQuiet` (10 min). The menu can turn it off, and it is on by default because the owner asked for it. Everything else stays user-initiated. Never touch processes owned by other users, zombies, or the daemons `mds`, `mds_stores` and `corespotlightd`. `BroomCore` (`abandonedWorkers`, `Cleanup.terminate`) enforces this. Do not widen the rule without the owner's explicit request.
 7. Do not close other apps to get a result. Do not minimize the terminal.
 8. Commit with the trailer `Co-Authored-By: Claude Haiku 5.5 <noreply@anthropic.com>`. Use `gh` for GitHub. Public releases come from merged, tested work only.
 9. Keep personal data out of git. Paths come from `$HOME` and `Bundle`, not hard-coded user names. Put personal config under `local/`, which is gitignored.
@@ -68,7 +68,9 @@ scripts/build-app.sh --no-install                   # tests + build in ~/Downloa
 
 - `mds` has `KeepAlive` set in `/System/Library/LaunchDaemons/com.apple.metadata.mds.plist`, so killing it is recoverable.
 - There are two `mds_stores` processes (PIDs 554 and 3020). Several are normal, one per store, so the app does not flag a count.
-- On the author's Mac, `mdbulkimport` PID 988 had been running since about 2026-12-04 (6 d 11 h) with 3 min of CPU time. The app flags it as stalled. It was NOT killed. The owner decides.
+- On the author's Mac, `mdbulkimport` PID 988 had been running since about 2026-12-04 (6 d 11 h) with 3 min of CPU time. Version 0.1.0 flagged it as stalled and did not kill it. Version 0.2.0 auto-cleans it once the app has watched it for 10 min with no CPU progress.
+- The menu bar item is `NotVisible` to MenuBarAgent whenever the menu bar is hidden. Seen on 2026-12-10 while World of Warcraft ran fullscreen (frontmost, 1440x900). MenuStopwatch and KeepCursor also report `NotVisible` then, so this is not specific to this app. Confirm with the menu bar showing before calling the icon broken.
+- `NSLog` lines from `logStatusItemState()` did not appear in `log show`. Use the MenuBarAgent state instead.
 - The unified log showed about 286 Spotlight failure-type lines in 30 minutes earlier in the day. One 5-minute window later had 7. The default threshold of 100 per 5 min is a guess and needs tuning on more data.
 - `mdutil -a -s` lists `/Volumes/EXTERNAL` and `DeviceFS` as "Indexing and searching disabled", which is probably deliberate. The app does not use mdutil output yet.
 

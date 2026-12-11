@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.2.0 · 2026-12-10
+
+- Auto-clean of abandoned workers, on by default. Targets only your own transient workers alive 1 h or more with no CPU progress for 10 min. Toggle in the menu. Last action shows in the menu.
+- New finding kind: `abandoned` (bad).
+- Status item sets a stable autosave name and `isVisible = true`. This did not change the MenuBarAgent state (see AGENTS.md).
+- 18 tests.
+
 ## 0.1.0 · 2026-12-10
 
 First release.

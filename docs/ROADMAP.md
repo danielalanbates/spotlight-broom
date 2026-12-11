@@ -18,7 +18,8 @@ This records the options considered, so a future session does not have to redisc
 | Confirmed `mdutil -E /` (reindex) action | Not done | Heavy. Only as a separate action with a confirmation dialog. |
 | Endpoint Security framework for exact process-failure events | Rejected for now | Needs a special entitlement and a Developer ID. The author no longer has an Apple Developer membership, so this is not available. |
 | User notifications when a new bad finding appears | Not done | `UNUserNotificationCenter` is unreliable for unsigned or ad-hoc apps. Options: a signed build, or an in-app badge only. |
-| Auto-cleanup of stuck workers | Rejected | Policy: never kill without the user's click. Revisit only with the user's explicit request. |
+| Auto-cleanup of abandoned workers | Done in 0.2.0 | Owner's explicit request (2026-12-10). Limited to abandoned user-owned workers, on by default, switchable. Daemons never auto-killed. |
+| Auto-cleanup of other stuck workers (stalled, runaway) | Rejected for now | Needs the owner's explicit request. Only abandoned workers are auto-killed. |
 | Launch at login by default | Rejected | Off by default. The user can enable it. |
 | Survey the existing GitHub ecosystem | Done 2026-12-10 | No open-license app found that watches stuck Spotlight workers. Nearest: `rohiitgit/nohog` (MIT, Spotlight exclusions for dev folders, 2 stars), not the same job. |
 

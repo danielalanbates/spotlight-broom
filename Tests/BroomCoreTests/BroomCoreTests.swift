@@ -51,6 +51,34 @@ final class BroomCoreTests: XCTestCase {
         XCTAssertTrue(d.contains { $0.kind == .stalled && $0.severity == .bad && $0.pid == 100 })
     }
 
+    func testOldIdleWorkerIsAbandonedAfterTenMinutes() {
+        let m = BroomMonitor()
+        m.ingest([mds(), rec(elapsed: 7200, cpu: 2.0)], at: t0)
+        let d = m.ingest([mds(), rec(elapsed: 7200 + 700, cpu: 2.0)], at: t0.addingTimeInterval(700))
+        XCTAssertTrue(d.contains { $0.kind == .abandoned && $0.severity == .bad && $0.pid == 100 })
+        XCTAssertFalse(d.contains { $0.kind == .stalled && $0.pid == 100 })
+    }
+
+    func testOldIdleWorkerIsOnlyStalledBeforeTenMinutes() {
+        let m = BroomMonitor()
+        m.ingest([mds(), rec(elapsed: 7200, cpu: 2.0)], at: t0)
+        let d = m.ingest([mds(), rec(elapsed: 7200 + 300, cpu: 2.0)], at: t0.addingTimeInterval(300))
+        XCTAssertTrue(d.contains { $0.kind == .stalled && $0.pid == 100 })
+        XCTAssertFalse(d.contains { $0.kind == .abandoned })
+    }
+
+    func testAbandonedWorkersSelectsOnlyOwnTransientWorkers() {
+        let m = BroomMonitor()
+        let me = Cleanup.currentUID
+        let daemonOld = rec(pid: 411, name: "mds", elapsed: 7200, cpu: 2.0, uid: me)
+        let otherUser = rec(pid: 500, name: "mdworker", elapsed: 7200, cpu: 2.0, uid: me &+ 1)
+        let mine = rec(pid: 600, name: "mdworker_shared", elapsed: 7200, cpu: 2.0, uid: me)
+        m.ingest([daemonOld, otherUser, mine], at: t0)
+        m.ingest([daemonOld, otherUser, mine], at: t0.addingTimeInterval(700))
+        let targets = m.snapshot().abandonedWorkers().map { $0.pid }
+        XCTAssertEqual(targets, [600])
+    }
+
     func testWorkerThatIsStillUsingCPUIsOnlyOverdue() {
         let m = BroomMonitor()
         m.ingest([mds(), rec(elapsed: 3600, cpu: 2.0)], at: t0)

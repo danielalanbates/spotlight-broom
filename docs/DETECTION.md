@@ -21,9 +21,18 @@ Each process is tracked by `pid:name`. A track restarts if CPU time or elapsed t
 | high memory | watch | RSS ≥ 2 GB | 2,097,152 KB | Early warning only. |
 | overdue | watch | worker elapsed ≥ 15 min and it is still making CPU progress | 15 min | Normal workers exit in seconds. A long import can legitimately take longer. |
 | stalled | bad | worker elapsed ≥ 15 min and no CPU progress for ≥ 30 s | 30 s | "Old and idle" is the signature of a stuck worker. The 30 s window comes from the priming pass at startup. |
+| abandoned | bad | worker elapsed ≥ 1 h and no CPU progress for ≥ 10 min | 1 h, 10 min | Dead weight. This is the only kind auto-clean acts on. Stalled workers below the thresholds still need a click. |
 | failed but running | bad | worker PID named in a failure log line from the last 5 min, and still running | — | Connects the log to the process table, which is the literal "failed and kept running" case. |
 | log failures | bad | ≥ 100 failure lines in the last 5 min | 100 | A system-wide signal. This value is a guess, since the baseline varies. |
 | daemon missing | bad | a non-empty process list with no `mds` | — | `mds` should always be there. |
+
+## Auto-clean (0.2.0)
+
+- On by default. Switch: menu item "Auto-clean abandoned workers". Stored in user defaults under `autoCleanAbandoned`.
+- Each scan pass: abandoned workers owned by you are sent SIGTERM, then SIGKILL after 2 s if still alive. The pass then repeats. The menu shows the last action under "Last auto-clean".
+- Never targets: daemons (`mds`, `mds_stores`, `corespotlightd`), zombies, other users' processes, or any process whose name is not a transient worker.
+- A worker first seen already old needs 10 min of observation before it is abandoned. The app cannot see before launch.
+- launchd respawns workers on demand. A worker that gets stuck again will be abandoned again 1 h + 10 min later, so the loop is slow by design.
 
 ## Priming
 
