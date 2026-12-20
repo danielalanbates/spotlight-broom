@@ -13,17 +13,25 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private var snapshot: ScanSnapshot?
     private var ticks = 0
     private var timer: Timer?
+    /// White broom when all is well, red when there are bad findings. Not template images, so the
+    /// colour is fixed here and `contentTintColor` does nothing.
+    private let whiteBroom = BroomIcon.image()
+    private let redBroom = BroomIcon.image(fill: .systemRed)
     private var lastAutoClean: String?
+    private var lastJunkClean: String?
+    private var lastIndexRebuild: String?
     private let autoCleanKey = "autoCleanAbandoned"
+    private let autoCleanJunkKey = "autoCleanJunk"
     private var autoClean: Bool { UserDefaults.standard.bool(forKey: autoCleanKey) }
+    private var autoCleanJunk: Bool { UserDefaults.standard.bool(forKey: autoCleanJunkKey) }
     private let version = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "dev"
 
     func applicationDidFinishLaunching(_ notification: Notification) {
-        UserDefaults.standard.register(defaults: [autoCleanKey: true])
+        UserDefaults.standard.register(defaults: [autoCleanKey: true, autoCleanJunkKey: true])
         // A stable autosave name gives macOS a fixed key for this item in the menu bar settings.
         item.autosaveName = "SpotlightBroom"
         item.isVisible = true
-        item.button?.image = BroomIcon.image()
+        item.button?.image = whiteBroom
         item.button?.imagePosition = .imageLeading
         render()
         primeAndScan()
@@ -50,22 +58,22 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private func primeAndScan() {
         scanQueue.async { [weak self] in
             guard let self else { return }
-            _ = self.passAndClean(withLog: true)
+            _ = self.passAndClean(withLog: true, withJunk: true)
             Thread.sleep(forTimeInterval: 31)
-            let snap = self.passAndClean(withLog: false)
+            let snap = self.passAndClean(withLog: false, withJunk: false)
             DispatchQueue.main.async { self.apply(snap) }
         }
     }
 
     private func tick() {
         ticks += 1
-        scan(withLog: ticks % 5 == 0) // log scan every 5 minutes
+        scan(withLog: ticks % 5 == 0, withJunk: ticks % 15 == 0) // log every 5 min, junk every 15 min
     }
 
-    private func scan(withLog: Bool) {
+    private func scan(withLog: Bool, withJunk: Bool = false) {
         scanQueue.async { [weak self] in
             guard let self else { return }
-            let snap = self.passAndClean(withLog: withLog)
+            let snap = self.passAndClean(withLog: withLog, withJunk: withJunk)
             DispatchQueue.main.async { self.apply(snap) }
         }
     }
@@ -75,18 +83,31 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         render()
     }
 
-    /// One pass on the scan queue. With auto-clean on, abandoned workers are stopped and the pass is repeated.
-    private func passAndClean(withLog: Bool) -> ScanSnapshot {
-        var snap = Scan.pass(monitor, withLog: withLog)
+    /// One pass on the scan queue. With auto-clean options on, abandoned workers and old Spotlight junk are cleaned.
+    private func passAndClean(withLog: Bool, withJunk: Bool = false) -> ScanSnapshot {
+        var snap = Scan.pass(monitor, withLog: withLog, withJunk: withJunk)
         let targets = autoClean ? snap.abandonedWorkers() : []
         if !targets.isEmpty {
             let lines = Cleanup.terminate(targets)
-            snap = Scan.pass(monitor, withLog: false)
+            snap = Scan.pass(monitor, withLog: false, withJunk: false)
             let stamp = DateFormatter.localizedString(from: Date(), dateStyle: .none, timeStyle: .short)
             let summary = "\(stamp): " + lines.joined(separator: "; ")
             DispatchQueue.main.async { [weak self] in
                 self?.lastAutoClean = summary
                 self?.render()
+            }
+        }
+        if withJunk, autoCleanJunk, let items = snap.junkScan?.items, !items.isEmpty {
+            let cleaned = JunkCleaner.clean(items)
+            if cleaned.removedCount > 0 {
+                monitor.setJunkScan(JunkCleaner.scan())
+                snap = monitor.snapshot()
+                let stamp = DateFormatter.localizedString(from: Date(), dateStyle: .none, timeStyle: .short)
+                let summary = "\(stamp): \(cleaned.summaryLine)"
+                DispatchQueue.main.async { [weak self] in
+                    self?.lastJunkClean = summary
+                    self?.render()
+                }
             }
         }
         return snap
@@ -99,21 +120,18 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         let diagnoses = snapshot?.diagnoses ?? []
         let bad = diagnoses.filter { $0.severity == .bad }.count
         let watch = diagnoses.count - bad
+        button.image = bad > 0 ? redBroom : whiteBroom
         if snapshot == nil {
             button.title = ""
-            button.contentTintColor = nil
             button.toolTip = "Spotlight Broom: checking…"
         } else if bad > 0 {
             button.title = " \(bad)"
-            button.contentTintColor = .systemRed
             button.toolTip = "Spotlight Broom: \(bad) bad, \(watch) watch"
         } else if watch > 0 {
             button.title = " \(watch)"
-            button.contentTintColor = nil
             button.toolTip = "Spotlight Broom: \(watch) to watch"
         } else {
             button.title = ""
-            button.contentTintColor = nil
             button.toolTip = "Spotlight Broom: healthy"
         }
         item.menu = buildMenu()
@@ -139,8 +157,22 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             menu.addItem(info("\(d.severity == .bad ? "●" : "○") \(d.name)\(pid): \(d.kind.rawValue)"))
             menu.addItem(info(d.detail, indent: 2))
         }
+        if let junk = snapshot?.junkScan {
+            var line = "CoreSpotlight data: \(Fmt.bytes(junk.coreSpotlightBytes))"
+            if junk.count > 0 {
+                let noun = junk.count == 1 ? "item" : "items"
+                line += " · \(junk.count) junk \(noun) (\(Fmt.bytes(junk.totalBytes)))"
+            }
+            menu.addItem(info(line))
+        }
         if let last = lastAutoClean {
             menu.addItem(info("Last auto-clean \(last)"))
+        }
+        if let lastJunk = lastJunkClean {
+            menu.addItem(info("Last junk clean \(lastJunk)"))
+        }
+        if let lastRebuild = lastIndexRebuild {
+            menu.addItem(info("Last index rebuild \(lastRebuild)"))
         }
         menu.addItem(.separator())
 
@@ -151,7 +183,20 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         let auto = action("Auto-clean abandoned workers", #selector(toggleAutoClean))
         auto.state = autoClean ? .on : .off
         menu.addItem(auto)
+
+        let junkCount = snapshot?.junkScan?.count ?? 0
+        let junkBytes = snapshot?.junkScan?.totalBytes ?? 0
+        let junkTitle = junkCount == 0
+            ? "Clean Spotlight junk now"
+            : "Clean Spotlight junk (\(junkCount) \(junkCount == 1 ? "item" : "items") · \(Fmt.bytes(junkBytes)))"
+        menu.addItem(action(junkTitle, #selector(cleanJunkNow)))
+        let autoJunk = action("Auto-clean old Spotlight junk", #selector(toggleAutoCleanJunk))
+        autoJunk.state = autoCleanJunk ? .on : .off
+        menu.addItem(autoJunk)
+
+        menu.addItem(.separator())
         menu.addItem(action("Restart Spotlight daemons (admin)…", #selector(restartDaemons)))
+        menu.addItem(action("Rebuild Spotlight index (admin)…", #selector(rebuildIndex)))
         menu.addItem(action("Rescan now", #selector(rescan), key: "r"))
         menu.addItem(action("Copy report", #selector(copyReport), key: "c", enabled: snapshot != nil))
         menu.addItem(.separator())
@@ -222,8 +267,57 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         render()
     }
 
+    @objc private func toggleAutoCleanJunk() {
+        UserDefaults.standard.set(!autoCleanJunk, forKey: autoCleanJunkKey)
+        render()
+    }
+
+    @objc private func cleanJunkNow() {
+        scanQueue.async { [weak self] in
+            guard let self else { return }
+            let (_, cleaned) = JunkCleaner.sweep()
+            self.monitor.setJunkScan(JunkCleaner.scan())
+            let snap = self.monitor.snapshot()
+            let stamp = DateFormatter.localizedString(from: Date(), dateStyle: .none, timeStyle: .short)
+            let summary = "\(stamp): \(cleaned.summaryLine)"
+            DispatchQueue.main.async {
+                self.lastJunkClean = summary
+                self.apply(snap)
+            }
+        }
+    }
+
+    @objc private func rebuildIndex() {
+        let confirm = NSAlert()
+        confirm.messageText = "Rebuild the Spotlight index?"
+        confirm.informativeText = "This clears the system .Spotlight-V100 store via mdutil, restarts mds and mds_stores to release disk space, and starts a clean reindex in the background. macOS will prompt for your admin password."
+        confirm.alertStyle = .informational
+        confirm.addButton(withTitle: "Rebuild Index")
+        confirm.addButton(withTitle: "Cancel")
+        guard confirm.runModal() == .alertFirstButtonReturn else { return }
+
+        scanQueue.async { [weak self] in
+            guard let self else { return }
+            let result = Cleanup.rebuildSystemIndex()
+            Thread.sleep(forTimeInterval: 3)
+            let snap = self.passAndClean(withLog: false, withJunk: true)
+            let stamp = DateFormatter.localizedString(from: Date(), dateStyle: .none, timeStyle: .short)
+            DispatchQueue.main.async {
+                if result.ok {
+                    self.lastIndexRebuild = "\(stamp): \(result.message)"
+                }
+                self.apply(snap)
+                if result.ok {
+                    self.notice("Spotlight index reset", result.message)
+                } else {
+                    self.alert("Spotlight index was not rebuilt", result.message)
+                }
+            }
+        }
+    }
+
     @objc private func rescan() {
-        scan(withLog: true)
+        scan(withLog: true, withJunk: true)
     }
 
     @objc private func copyReport() {
@@ -256,6 +350,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         a.messageText = title
         a.informativeText = message
         a.alertStyle = .warning
+        a.runModal()
+    }
+
+    private func notice(_ title: String, _ message: String) {
+        let a = NSAlert()
+        a.messageText = title
+        a.informativeText = message
+        a.alertStyle = .informational
         a.runModal()
     }
 }

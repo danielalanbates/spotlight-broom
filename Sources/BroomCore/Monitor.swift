@@ -22,6 +22,7 @@ public enum DiagnosisKind: String {
     case daemonMissing = "daemon missing"
     case logFailures = "log failures"
     case failedButRunning = "failed but running"
+    case coreSpotlightBloat = "CoreSpotlight bloat"
 }
 
 public struct Diagnosis: Equatable {
@@ -40,6 +41,17 @@ public struct ScanSnapshot {
     public let diagnoses: [Diagnosis]
     public let logSummary: LogSummary?
     public let logDate: Date?
+    public let junkScan: JunkScanResult?
+
+    public init(date: Date, records: [ProcessRecord], diagnoses: [Diagnosis],
+                logSummary: LogSummary?, logDate: Date?, junkScan: JunkScanResult? = nil) {
+        self.date = date
+        self.records = records
+        self.diagnoses = diagnoses
+        self.logSummary = logSummary
+        self.logDate = logDate
+        self.junkScan = junkScan
+    }
 
     /// Auto-clean targets: abandoned workers owned by the current user. Never daemons, zombies or other users.
     public func abandonedWorkers() -> [ProcessRecord] {
@@ -97,6 +109,8 @@ public final class BroomMonitor {
     private var tracks: [String: Track] = [:]
     private var logSummary: LogSummary?
     private var logDate: Date?
+    private var junkScan: JunkScanResult?
+    private var junkPolicy = JunkCleaner.Policy()
     private var records: [ProcessRecord] = []
     private var diagnoses: [Diagnosis] = []
     private var sampledAt: Date?
@@ -110,6 +124,12 @@ public final class BroomMonitor {
         guard let summary else { return }
         logSummary = summary
         logDate = date
+    }
+
+    /// Stores the latest Spotlight junk / CoreSpotlight size scan.
+    public func setJunkScan(_ scan: JunkScanResult?, policy: JunkCleaner.Policy = JunkCleaner.Policy()) {
+        junkScan = scan
+        junkPolicy = policy
     }
 
     /// Feeds one process snapshot and returns the diagnoses for it.
@@ -151,6 +171,15 @@ public final class BroomMonitor {
             found.append(Diagnosis(kind: .logFailures, severity: .bad, pid: nil, uid: nil, name: "spotlight",
                                    detail: "\(log.failureLines) failure-type log lines from Spotlight in the last \(Int(thresholds.logWindow / 60)) min."))
         }
+        if let junk = junkScan {
+            if junk.coreSpotlightBytes >= junkPolicy.coreSpotlightBadBytes {
+                found.append(Diagnosis(kind: .coreSpotlightBloat, severity: .bad, pid: nil, uid: nil, name: "CoreSpotlight",
+                                       detail: "User CoreSpotlight metadata is \(Fmt.bytes(junk.coreSpotlightBytes)). Consider rebuilding the Spotlight index."))
+            } else if junk.coreSpotlightBytes >= junkPolicy.coreSpotlightWatchBytes {
+                found.append(Diagnosis(kind: .coreSpotlightBloat, severity: .watch, pid: nil, uid: nil, name: "CoreSpotlight",
+                                       detail: "User CoreSpotlight metadata is \(Fmt.bytes(junk.coreSpotlightBytes))."))
+            }
+        }
         found.sort { lhs, rhs in
             if lhs.severity != rhs.severity { return lhs.severity > rhs.severity }
             return (lhs.pid ?? 0) < (rhs.pid ?? 0)
@@ -163,7 +192,7 @@ public final class BroomMonitor {
 
     public func snapshot() -> ScanSnapshot {
         ScanSnapshot(date: sampledAt ?? Date(), records: records, diagnoses: diagnoses,
-                     logSummary: logSummary, logDate: logDate)
+                     logSummary: logSummary, logDate: logDate, junkScan: junkScan)
     }
 
     private func recentLog(at date: Date) -> LogSummary? {
@@ -213,5 +242,16 @@ public enum Fmt {
         if s < 3600 { return "\(s / 60) min" }
         if s < 86_400 { return "\(s / 3600) h \((s % 3600) / 60) min" }
         return "\(s / 86_400) d \((s % 86_400) / 3600) h"
+    }
+
+    /// Human-readable decimal byte size matching macOS Storage / Finder ("0 B", "420 KB", "56.4 MB", "3.9 GB").
+    public static func bytes(_ count: UInt64) -> String {
+        if count < 1_000 { return "\(count) B" }
+        let kb = Double(count) / 1_000
+        if kb < 1_000 { return String(format: "%.0f KB", kb) }
+        let mb = kb / 1_000
+        if mb < 1_000 { return String(format: mb >= 100 ? "%.0f MB" : "%.1f MB", mb) }
+        let gb = mb / 1_000
+        return String(format: gb >= 100 ? "%.0f GB" : "%.1f GB", gb)
     }
 }

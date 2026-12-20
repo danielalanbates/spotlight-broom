@@ -12,6 +12,10 @@ if arguments.contains("--report") {
     print(Scan.oneShotReport(version: appVersion))
     exit(0)
 }
+if arguments.contains("--clean-junk") {
+    print(Scan.oneShotCleanJunk(version: appVersion))
+    exit(0)
+}
 if let i = arguments.firstIndex(of: "--render-icon"), i + 1 < arguments.count {
     let url = URL(fileURLWithPath: arguments[i + 1])
     if let data = BroomIcon.pngData(side: 360) {
