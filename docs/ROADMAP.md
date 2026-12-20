@@ -15,7 +15,8 @@ This records the options considered, so a future session does not have to redisc
 |---|---|---|
 | `log stream` (continuous) instead of polling `log show` | Not done | Lower latency, but it holds a process open. Polling every 5 min was chosen for simplicity. Revisit if polling misses short bursts. |
 | `mdutil -a -s` index health | Not done | Some volumes show "disabled" on purpose. Parse only "unavailable" or errors, and check that it is not a deliberate disable. |
-| Confirmed `mdutil -E /` (reindex) action | Not done | Heavy. Only as a separate action with a confirmation dialog. |
+| Confirmed `mdutil -X` / reindex action | Done in 0.3.0 | "Rebuild Spotlight index (admin)..." asks for confirmation, then runs `mdutil -i off`, `mdutil -X`, `killall mds_stores mds`, and `mdutil -i on` on `/` and `/System/Volumes/Data`. |
+| Auto-cleanup of old Spotlight junk files | Done in 0.3.0 | Owner's explicit request (2026-12-19). Strict allowlist for user-owned Spotlight/Siri temp and cache junk (`JunkCleaner.swift`), on by default, switchable, plus `--clean-junk` CLI mode. |
 | Endpoint Security framework for exact process-failure events | Rejected for now | Needs a special entitlement and a Developer ID. The author no longer has an Apple Developer membership, so this is not available. |
 | User notifications when a new bad finding appears | Not done | `UNUserNotificationCenter` is unreliable for unsigned or ad-hoc apps. Options: a signed build, or an in-app badge only. |
 | Auto-cleanup of abandoned workers | Done in 0.2.0 | Owner's explicit request (2026-12-10). Limited to abandoned user-owned workers, on by default, switchable. Daemons never auto-killed. |

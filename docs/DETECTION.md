@@ -25,6 +25,18 @@ Each process is tracked by `pid:name`. A track restarts if CPU time or elapsed t
 | failed but running | bad | worker PID named in a failure log line from the last 5 min, and still running | — | Connects the log to the process table, which is the literal "failed and kept running" case. |
 | log failures | bad | ≥ 100 failure lines in the last 5 min | 100 | A system-wide signal. This value is a guess, since the baseline varies. |
 | daemon missing | bad | a non-empty process list with no `mds` | — | `mds` should always be there. |
+| CoreSpotlight bloat | watch / bad | `~/Library/Metadata/CoreSpotlight` ≥ 8 GB (watch) or ≥ 15 GB (bad) | 8 GB / 15 GB | Surfaces runaway user Spotlight metadata growth before disk exhaustion. |
+
+## Auto-clean old Spotlight junk (0.3.0)
+
+- On by default. Switch: menu item "Auto-clean old Spotlight junk". Stored in user defaults under `autoCleanJunk`.
+- Runs on startup and every 15 minutes on `scanQueue`. Also available via "Clean Spotlight junk now" and CLI `--clean-junk`.
+- Strict allowlist in `Sources/BroomCore/JunkCleaner.swift` (no symlinks followed, no arbitrary paths deleted):
+  - Duplicate `$TMPDIR/com.apple.siriactionsd/SbertQuantizedEmbeddingModel_*.mlmodelc` folders: keeps newest 1 copy (`siriModelKeepNewest = 1`), removes older copies past 10 min (`siriModelMinAge = 600 s`).
+  - Orphaned Spotlight temp files in `$TMPDIR/com.apple.Spotlight`, `$TMPDIR/com.apple.corespotlightd`, and prefix-matched `mds*`/`mdworker*`/`mdbulkimport*`/`mdflagwriter*` entries older than 1 h (`tempMinAge = 3600 s`).
+  - Old Spotlight/CoreSpotlight/Parsec/Help caches (`~/Library/Caches/com.apple.{Spotlight,corespotlightd,parsecd,helpd,spotlightknowledge}` and `$CACHEDIR/com.apple.{Spotlight,corespotlightd}`) older than 7 d (`cacheMinAge = 7 d`).
+  - Transient `~/Library/Metadata/CoreSpotlight/*/index.spotlightV3/Cache/*` and `IndexDropReports/*` entries older than 7 d. Live `index.spotlightV3` databases are never deleted.
+- Clearing root-owned `/System/Volumes/Data/.Spotlight-V100` requires admin privileges and stays an explicit confirmed menu action ("Rebuild Spotlight index (admin)...").
 
 ## Auto-clean (0.2.0)
 
